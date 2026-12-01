@@ -7,6 +7,9 @@
 #include <render/shader.h>
 
 #include <fontIconsMaterialDesign.h>
+
+#include <math.h>
+#include <math/float.h>
 #include <string.h>
 
 struct guiState {
@@ -369,6 +372,55 @@ static void drawEntityField(struct world *world, entityId owner, const char *lab
     }
 }
 
+// Quat fields are rotations. Show them as Euler degrees so a drag stays a
+// rotation instead of four independent floats. The cache keeps the displayed
+// angles stable while a drag crosses the pitch singularity.
+struct quatEditState {
+    struct quat *field;
+    struct quat quat;
+    struct vec3 euler;
+};
+
+static struct quatEditState quatEditState;
+
+static struct quat normalizeQuat(struct quat q) {
+    float lengthSquared = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (lengthSquared <= 0.0f) return (struct quat) { 0, 0, 0, 1 };
+    if (fabsf(lengthSquared - 1.0f) < 1e-6f) return q;
+
+    float inverseLength = 1.0f / sqrtf(lengthSquared);
+    q.x *= inverseLength;
+    q.y *= inverseLength;
+    q.z *= inverseLength;
+    q.w *= inverseLength;
+    return q;
+}
+
+static void drawQuatField(const char *label, struct quat *value) {
+    struct quat current = normalizeQuat(*value);
+
+    struct vec3 euler;
+    if (quatEditState.field == value && memcmp(&quatEditState.quat, &current, sizeof(current)) == 0) {
+        euler = quatEditState.euler;
+    }
+    else {
+        euler = quatToEuler(current);
+        euler = vectorScale(180.0f / (float)M_PI, euler);
+    }
+
+    char title[160];
+    snprintf(title, sizeof(title), "%s (deg)", label);
+
+    if (igDragFloat3(title, &euler.x, 0.5f, -180.0f, 180.0f, "%.1f", 0)) {
+        struct vec3 radians = vectorScale((float)M_PI / 180.0f, euler);
+        *value = eulerToQuat(radians);
+
+        quatEditState.field = value;
+        quatEditState.quat = normalizeQuat(*value);
+        quatEditState.euler = euler;
+    }
+}
+
 static void drawFieldValue(struct world *world, entityId owner, const char *label, enum componentFieldType type, void *value) {
     switch (type) {
         case COMPONENT_FIELD_BOOL:
@@ -393,7 +445,7 @@ static void drawFieldValue(struct world *world, entityId owner, const char *labe
             igDragFloat3(label, value, 0.01f, 0.0f, 0.0f, "%.3f", 0);
             break;
         case COMPONENT_FIELD_QUAT:
-            igDragFloat4(label, value, 0.01f, 0.0f, 0.0f, "%.3f", 0);
+            drawQuatField(label, value);
             break;
         case COMPONENT_FIELD_MAT4: {
             char title[160];
