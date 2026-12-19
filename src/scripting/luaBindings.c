@@ -1,16 +1,11 @@
 #include <scripting/luaInternal.h>
 
-#include <render/model.h>
-#include <render/skybox.h>
-#include <ecs/physics.h>
 #include <goldfish/global.h>
 #include <goldfish/print.h>
 
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
 
 void luaFatal(const char *what, const char *detail) {
     if (detail == NULL) detail = "no detail";
@@ -170,7 +165,7 @@ static void checkComponentId(lua_State *L, const char *component) {
     }
 }
 
-static void checkEntityId(lua_State *L, entityId entity) {
+void checkEntityId(lua_State *L, entityId entity) {
     if (hashtableGet(&activeWorld->entities, entity) == NULL) {
         luaL_error(L, "unknown entity id '%s'", entity);
     }
@@ -255,114 +250,6 @@ static int lGetColumn(lua_State *L) {
     lua_pushlightuserdata(L, column);
     lua_pushinteger(L, (lua_Integer)rows);
     return 2;
-}
-
-// Paths are copied: the renderer keeps the pointers, Lua strings do not.
-static int lLoadModel(lua_State *L) {    const char *modelPath = persistentString(luaL_checkstring(L, 1));
-    const char *diffusePath = lua_isnil(L, 2) ? NULL : persistentString(luaL_checkstring(L, 2));
-    const char *normalPath = lua_isnil(L, 3) ? NULL : persistentString(luaL_checkstring(L, 3));
-    const char *specularPath = lua_isnil(L, 4) ? NULL : persistentString(luaL_checkstring(L, 4));
-    const char *reflectancePath = lua_isnil(L, 5) ? NULL : persistentString(luaL_checkstring(L, 5));
-    bool transparent = lua_toboolean(L, 6) != 0;
-    bool castShadows = lua_isnoneornil(L, 7) ? !transparent : lua_toboolean(L, 7) != 0;
-    bool receiveShadows = lua_isnoneornil(L, 8) ? true : lua_toboolean(L, 8) != 0;
-
-    entityId id = loadModel(activeWorld, modelPath, diffusePath, normalPath, specularPath, reflectancePath, transparent, castShadows, receiveShadows);
-    lua_pushstring(L, id);
-    return 1;
-}
-
-static int lLoadSkybox(lua_State *L) {
-    luaL_checktype(L, 1, LUA_TTABLE);
-    if (lua_objlen(L, 1) != 6) {
-        luaL_error(L, "skybox needs exactly 6 face paths");
-    }
-
-    const char *facePaths[6];
-    for (int i = 0; i < 6; i++) {
-        lua_rawgeti(L, 1, i + 1);
-        facePaths[i] = persistentString(luaL_checkstring(L, -1));
-        lua_pop(L, 1);
-    }
-
-    entityId skybox = createEntity(activeWorld, "Skybox");
-    addComponent(activeWorld, skybox, "skyboxComponent");
-    struct skyboxComponent *data = (struct skyboxComponent *)getComponent(activeWorld, skybox, "skyboxComponent");
-    if (data == NULL) {
-        luaL_error(L, "skybox component missing after addComponent");
-    }
-    loadSkybox(facePaths, data);
-    lua_pushstring(L, skybox);
-    return 1;
-}
-
-static int lUniformLocation(lua_State *L) {
-    luaL_argcheck(L, lua_type(L, 1) == 10, 1, "struct meshRenderData pointer expected");
-    const void *payload = lua_topointer(L, 1);
-    luaL_argcheck(L, payload != NULL, 1, "mesh pointer is nil");
-    struct meshRenderData *mesh = *(struct meshRenderData **)payload;
-    luaL_argcheck(L, mesh != NULL, 1, "mesh pointer is nil");
-    const char *name = luaL_checkstring(L, 2);
-
-    lua_pushinteger(L, shaderUniformLocation(&mesh->shader, name));
-    return 1;
-}
-
-static bool isDescendantOf(struct world *world, entityId entity, entityId ancestor) {
-    entityId current = entity;
-    while (current != NULL) {
-        if (strcmp(current, ancestor) == 0) return true;
-
-        struct transformComponent *transform = (struct transformComponent *)getComponent(world, current, "transformComponent");
-        if (transform == NULL || transform->parent == NULL) return false;
-        current = transform->parent;
-    }
-    return false;
-}
-
-static int lSetShader(lua_State *L) {
-    entityId entity = (entityId)luaL_checkstring(L, 1);
-    checkEntityId(L, entity);
-    if (hashtableGet(&activeWorld->components, "modelComponent") == NULL) {
-        luaL_error(L, "entity '%s': modelComponent is not registered", entity);
-    }
-    const char *vertexPath = persistentString(luaL_checkstring(L, 2));
-    const char *fragmentPath = persistentString(luaL_checkstring(L, 3));
-
-    struct shader *replaced[64];
-    unsigned int replacedLength = 0;
-
-    for (unsigned int t = 0; t < activeWorld->tables.bufferCount; t++) {
-        unsigned int rows = 0;
-        struct modelComponent *models = getComponentsFromTable(activeWorld, t, "modelComponent", &rows);
-        if (models == NULL) continue;
-
-        for (unsigned int row = 0; row < rows; row++) {
-            entityId entityAtRow = searchForEntity(activeWorld, t, row);
-            if (strcmp(entityAtRow, entity) != 0 && !isDescendantOf(activeWorld, entityAtRow, entity)) continue;
-
-            struct modelComponent *model = &models[row];
-            if (model->meshesLength == 0 || model->meshes[0].material.shader == NULL) continue;
-
-            struct shader *shader = model->meshes[0].material.shader;
-            bool seen = false;
-            for (unsigned int r = 0; r < replacedLength; r++) seen = seen || replaced[r] == shader;
-            if (seen) continue;
-
-            if (replacedLength == 64) {
-                luaL_error(L, "setShader: more than 64 shader blocks under entity '%s'", entity);
-            }
-            if (!shaderReplace(shader, vertexPath, fragmentPath)) {
-                luaL_error(L, "shader %s/%s failed to build; the previous program stays active", vertexPath, fragmentPath);
-            }
-            replaced[replacedLength++] = shader;
-        }
-    }
-
-    if (replacedLength == 0) {
-        luaL_error(L, "entity '%s' has no loaded shader", entity);
-    }
-    return 0;
 }
 
 static int lDeleteEntity(lua_State *L) {
@@ -462,88 +349,6 @@ static int lQuit(lua_State *L) {
     return 0;
 }
 
-// physicsSetVelocity0(entity, x, y, z) -> bool
-static int lPhysicsSetVelocity(lua_State *L) {
-    entityId entity = (entityId)luaL_checkstring(L, 1);
-    struct vec3 velocity = {
-        (float)luaL_checknumber(L, 2),
-        (float)luaL_checknumber(L, 3),
-        (float)luaL_checknumber(L, 4),
-    };
-    lua_pushboolean(L, physicsSetEntityVelocity(activeWorld, entity, velocity));
-    return 1;
-}
-
-// physicsApplyImpulse0(entity, x, y, z) -> bool
-static int lPhysicsApplyImpulse(lua_State *L) {
-    entityId entity = (entityId)luaL_checkstring(L, 1);
-    struct vec3 impulse = {
-        (float)luaL_checknumber(L, 2),
-        (float)luaL_checknumber(L, 3),
-        (float)luaL_checknumber(L, 4),
-    };
-    lua_pushboolean(L, physicsApplyEntityImpulse(activeWorld, entity, impulse));
-    return 1;
-}
-
-static void pushVec3Fields(lua_State *L, struct vec3 value) {
-    lua_createtable(L, 3, 3);
-    lua_pushnumber(L, (lua_Number)value.x);
-    lua_setfield(L, -2, "x");
-    lua_pushnumber(L, (lua_Number)value.y);
-    lua_setfield(L, -2, "y");
-    lua_pushnumber(L, (lua_Number)value.z);
-    lua_setfield(L, -2, "z");
-    lua_pushnumber(L, (lua_Number)value.x);
-    lua_rawseti(L, -2, 1);
-    lua_pushnumber(L, (lua_Number)value.y);
-    lua_rawseti(L, -2, 2);
-    lua_pushnumber(L, (lua_Number)value.z);
-    lua_rawseti(L, -2, 3);
-}
-
-// physicsRaycast0(ox, oy, oz, dx, dy, dz, maxDistance, layerMask) -> hit table or nil
-static int lPhysicsRaycast(lua_State *L) {
-    struct vec3 origin = {
-        (float)luaL_checknumber(L, 1),
-        (float)luaL_checknumber(L, 2),
-        (float)luaL_checknumber(L, 3),
-    };
-    struct vec3 direction = {
-        (float)luaL_checknumber(L, 4),
-        (float)luaL_checknumber(L, 5),
-        (float)luaL_checknumber(L, 6),
-    };
-    float maxDistance = (float)luaL_checknumber(L, 7);
-    unsigned int layerMask = (unsigned int)luaL_optinteger(L, 8, 0xFFFFFFFFLL);
-
-    struct physicsRaycastHit hit;
-    if (!physicsRaycastECS(activeWorld, origin, direction, maxDistance, layerMask, &hit)) {
-        lua_pushnil(L);
-        return 1;
-    }
-
-    lua_createtable(L, 0, 5);
-    lua_pushinteger(L, (lua_Integer)hit.body);
-    lua_setfield(L, -2, "body");
-
-    const char *entity = (const char *)(uintptr_t)hit.userData;
-    if (entity != NULL) {
-        lua_pushstring(L, entity);
-        lua_setfield(L, -2, "entity");
-    }
-
-    pushVec3Fields(L, hit.point);
-    lua_setfield(L, -2, "point");
-
-    pushVec3Fields(L, hit.normal);
-    lua_setfield(L, -2, "normal");
-
-    lua_pushnumber(L, (lua_Number)hit.distance);
-    lua_setfield(L, -2, "distance");
-    return 1;
-}
-
 // Binding table consumed by lua.c's engine table registration.
 const luaL_Reg luaBindings[] = {
     { "declare0", lDeclare },
@@ -561,17 +366,10 @@ const luaL_Reg luaBindings[] = {
     { "addSingleton", lAddSingleton },
     { "removeSingleton", lRemoveSingleton },
     { "getColumn", lGetColumn },
-    { "loadModel", lLoadModel },
-    { "loadSkybox", lLoadSkybox },
-    { "uniformLocation0", lUniformLocation },
-    { "setShader", lSetShader },
     { "entityIdPointer", lEntityIdPointer },
     { "world", lWorld },
     { "filterResults", lFilterResults },
     { "log0", lLog },
-    { "physicsSetVelocity0", lPhysicsSetVelocity },
-    { "physicsApplyImpulse0", lPhysicsApplyImpulse },
-    { "physicsRaycast0", lPhysicsRaycast },
     { "quit", lQuit },
     { "registry", lRegistry },
     { NULL, NULL },

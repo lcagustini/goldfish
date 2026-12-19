@@ -101,6 +101,8 @@ void luaInit(struct world *world) {
     // The engine binding table exists before engine.lua extends it.
     lua_newtable(luaState);
     luaL_setfuncs(luaState, luaBindings, 0);
+    luaL_setfuncs(luaState, luaRenderBindings, 0);
+    luaL_setfuncs(luaState, luaPhysicsBindings, 0);
 
     lua_newtable(luaState);
     luaL_setfuncs(luaState, luaInputBindings, 0);
