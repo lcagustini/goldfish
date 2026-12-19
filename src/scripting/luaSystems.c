@@ -1,6 +1,7 @@
 #include <scripting/luaInternal.h>
 
 #include <ecs/systems.h>
+#include <ecs/physics.h>
 #include <goldfish/print.h>
 
 #include <string.h>
@@ -13,6 +14,7 @@ struct nativeSystem {
 // The native systems scripts can bind by name; findNativeSystem resolves them.
 static const struct nativeSystem nativeSystems[] = {
     { "updateInput", updateInput },
+    { "physicsStep", physicsStep },
     { "updateCameraView", updateCameraView },
     { "updateTransformMatrix", updateTransformMatrix },
     { "rendererGetModels", rendererGetModels },

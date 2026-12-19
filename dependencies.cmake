@@ -4,6 +4,17 @@ pkg_check_modules(EPOXY REQUIRED epoxy)
 pkg_check_modules(LUAJIT REQUIRED luajit)
 find_package(glfw3 REQUIRED)
 
+# Vendored Jolt core. The samples and tools stay out of the build.
+set(USE_ASSERTS OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+# 32-bit layer group plus 32-bit collision mask.
+set(OBJECT_LAYER_BITS 64 CACHE STRING "" FORCE)
+add_subdirectory(${GOLDFISH_DIR}/vendor/jolt/Build ${CMAKE_BINARY_DIR}/jolt EXCLUDE_FROM_ALL)
+
 # Defines shared by the build and the native-cdef generator (one environment).
 # The CIMGUI trio is needed by the cdef dump directly (it does not include
 # global.h); C sources get it transitively from global.h. IMGUI_IMPL_API is

@@ -43,6 +43,47 @@ struct inputComponent {
     struct inputCaptureState capture;
 };
 
+struct rigidBodyComponent {
+    int type;
+    float linearDamping;
+    float angularDamping;
+    float gravityScale;
+    bool lockRotation;
+
+    // Runtime: Jolt body handle, zero when no body exists.
+    unsigned int body;
+};
+
+struct colliderComponent {
+    int shape;
+
+    // Collider dimensions and offset are world units. Transform scale affects
+    // the model only.
+    struct vec3 halfExtents;
+    struct vec3 offset;
+
+    float radius;
+    float halfHeight;
+
+    float friction;
+    float restitution;
+    float density;
+
+    // Collision layer (1..32) and mask over layers 1..32.
+    unsigned int layer;
+    unsigned int mask;
+};
+
+struct physicsComponent {
+    struct vec3 gravity;
+    float fixedStep;
+    int maxSteps;
+    float accumulator;
+
+    // Runtime: opaque physicsWorld pointer.
+    void *world;
+};
+
 struct rendererDataComponent {
     struct meshRenderData opaqueMeshes[512];
     unsigned int opaqueMeshesLength;

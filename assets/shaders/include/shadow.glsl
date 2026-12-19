@@ -21,6 +21,16 @@ float shadow2D(sampler2DShadow map, mat4 lightSpaceMatrix, vec3 fragPos, vec3 no
     float slope = sqrt(1.0 - ndotl * ndotl) / max(ndotl, 0.1);
     float depthBias = max(bias + slopeBias * slope, 0.0);
 
+    // The bias is in normalized depth. A directional cascade is orthographic, so
+    // the world size of the bias grows with the cascade depth range. At a grazing
+    // angle that pushes thin geometry through itself. Cap it at two texels.
+    if (lightSpaceMatrix[3][3] > 0.5) {
+        float mapSize = float(textureSize(map, 0).x);
+        float texelWorld = 2.0 / (mapSize * length(lightSpaceMatrix[0].xyz));
+        float depthRange = 2.0 / length(lightSpaceMatrix[2].xyz);
+        depthBias = min(depthBias * depthRange, 2.0 * texelWorld) / depthRange;
+    }
+
     vec2 texel = 1.0 / vec2(textureSize(map, 0));
     float lit = 0.0;
     for (int x = -2; x <= 2; x++) {

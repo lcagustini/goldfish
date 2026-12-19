@@ -1,6 +1,7 @@
 #include <ecs/world.h>
 
 #include <ecs/components.h>
+#include <ecs/physics.h>
 #include <ecs/systems.h>
 
 #include <goldfish/print.h>
@@ -35,14 +36,27 @@ struct world createWorld() {
     CREATE_COMPONENT(&world, skyboxComponent);
     CREATE_COMPONENT(&world, rendererDataComponent);
     CREATE_COMPONENT(&world, inputComponent);
+    CREATE_COMPONENT(&world, rigidBodyComponent);
+    CREATE_COMPONENT(&world, colliderComponent);
+    CREATE_COMPONENT(&world, physicsComponent);
 
     ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_ADD, setupTransform, GET_COMPONENT_ID(transformComponent));
     ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_ADD, setupCamera, GET_COMPONENT_ID(cameraComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_ADD, setupRigidBody, GET_COMPONENT_ID(rigidBodyComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_ADD, setupCollider, GET_COMPONENT_ID(colliderComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_ADD, setupPhysicsComponent, GET_COMPONENT_ID(physicsComponent));
+
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_REMOVE, removeTransform, GET_COMPONENT_ID(transformComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_REMOVE, removeRigidBody, GET_COMPONENT_ID(rigidBodyComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_REMOVE, removeCollider, GET_COMPONENT_ID(colliderComponent));
+    ADD_EVENT_SYSTEM(&world, SYSTEM_ON_COMPONENT_REMOVE, removePhysicsComponent, GET_COMPONENT_ID(physicsComponent));
 
     return world;
 }
 
 void destroyWorld(struct world *world) {
+    physicsDestroyECS(world);
+
     for (int i = 0; i < world->tables.bufferCount; i++) {
         struct table *table = dynarrayGet(&world->tables, i);
 
@@ -222,6 +236,40 @@ static void updateFilter(struct world *world, filterId filterToUpdate) {
     filter->resultsLength = getAllTablesWithComponents(world, filter->components, filter->componentsLength, filter->results, MAX_ARCHETYPE_COUNT);
 }
 
+static void updateAllPhaseFilters(struct world *world) {
+    for (int j = 0; j < SYSTEM_PHASE_MAX; j++) {
+        for (int i = 0; i < world->phaseSystems[j].bufferCount; i++) {
+            struct system *system = dynarrayGet(&world->phaseSystems[j], i);
+
+            for (int k = 0; k < system->filtersLength; k++) {
+                updateFilter(world, system->filters[k]);
+            }
+        }
+    }
+}
+
+static void dispatchComponentEvent(struct world *world, enum systemEvent event, entityId entity, componentId component) {
+    if (event < 0 || event >= SYSTEM_EVENT_MAX) return;
+
+    for (int i = 0; i < world->eventSystems[event].bufferCount; i++) {
+        struct system *system = dynarrayGet(&world->eventSystems[event], i);
+        struct filter *filter = hashtableGet(&world->filters, system->filters[0]);
+
+        if (filter == NULL || filter->componentsLength == 0) continue;
+        if (strcmp(filter->components[0], component) != 0) continue;
+
+        struct systemRunData data = {
+            world,
+            { { .entity = entity } },
+            1,
+            system,
+            0
+        };
+
+        system->callback(data);
+    }
+}
+
 void addComponent(struct world *world, entityId entity, componentId component) {
     struct entity *e = hashtableGet(&world->entities, entity);
 
@@ -243,34 +291,8 @@ void addComponent(struct world *world, entityId entity, componentId component) {
         hashtableSet(&world->entities, entity, &newEntity);
     }
 
-    // Update phase systems filters
-    for (int j = 0; j < SYSTEM_PHASE_MAX; j++) {
-        for (int i = 0; i < world->phaseSystems[j].bufferCount; i++) {
-            struct system *system = dynarrayGet(&world->phaseSystems[j], i);
-
-            for (int k = 0; k < system->filtersLength; k++) {
-                updateFilter(world, system->filters[k]);
-            }
-        }
-    }
-
-    // Check if any event system is expecting this component
-    for (int i = 0; i < world->eventSystems[SYSTEM_ON_COMPONENT_ADD].bufferCount; i++) {
-        struct system *system = dynarrayGet(&world->eventSystems[SYSTEM_ON_COMPONENT_ADD], i);
-        struct filter *filter = hashtableGet(&world->filters, system->filters[0]);
-
-        if (strcmp(filter->components[0], component) == 0) {
-            struct systemRunData data = {
-                world,
-                { { .entity = entity } },
-                1,
-                system,
-                0
-            };
-
-            system->callback(data);
-        }
-    }
+    updateAllPhaseFilters(world);
+    dispatchComponentEvent(world, SYSTEM_ON_COMPONENT_ADD, entity, component);
 }
 
 void *getComponent(struct world *world, entityId entity, componentId component) {
@@ -305,33 +327,33 @@ void *getComponentsFromTable(struct world *world, tableId table, componentId com
 
 void removeComponent(struct world *world, entityId entity, componentId component) {
     struct entity *e = hashtableGet(&world->entities, entity);
+    if (e == NULL || e->table == INVALID_POSITION) return;
 
-    if (e->table == INVALID_POSITION) {
-        return;
-    }
-    else {
-        struct table *table = dynarrayGet(&world->tables, e->table);
-        componentId components[MAX_COMPONENT_COUNT];
-        for (int i = 0; i < table->recordsLength; i++) {
-            if (strcmp(table->records[i].componentType, component) == 0) continue;
-            components[i] = table->records[i].componentType;
-        }
-        tableId t = getTableForComponents(world, components, table->recordsLength - 1);
-        struct entity newEntity = copyEntityBetweenTables(world, e, t);
-        removeEntityFromTable(world, e);
-        hashtableSet(&world->entities, entity, &newEntity);
-    }
-
-    // Update phase systems filters
-    for (int j = 0; j < SYSTEM_PHASE_MAX; j++) {
-        for (int i = 0; i < world->phaseSystems[j].bufferCount; i++) {
-            struct system *system = dynarrayGet(&world->phaseSystems[j], i);
-
-            for (int k = 0; k < system->filtersLength; k++) {
-                updateFilter(world, system->filters[k]);
-            }
+    struct table *table = dynarrayGet(&world->tables, e->table);
+    bool found = false;
+    for (int i = 0; i < table->recordsLength; i++) {
+        if (strcmp(table->records[i].componentType, component) == 0) {
+            found = true;
+            break;
         }
     }
+    if (!found) return;
+
+    dispatchComponentEvent(world, SYSTEM_ON_COMPONENT_REMOVE, entity, component);
+
+    componentId components[MAX_COMPONENT_COUNT];
+    int count = 0;
+    for (int i = 0; i < table->recordsLength; i++) {
+        if (strcmp(table->records[i].componentType, component) == 0) continue;
+        components[count++] = table->records[i].componentType;
+    }
+
+    tableId t = getTableForComponents(world, components, (unsigned int)count);
+    struct entity newEntity = copyEntityBetweenTables(world, e, t);
+    removeEntityFromTable(world, e);
+    hashtableSet(&world->entities, entity, &newEntity);
+
+    updateAllPhaseFilters(world);
 }
 
 void addSingletonComponent(struct world *world, componentId component) {
@@ -363,13 +385,18 @@ void deleteEntity(struct world *world, entityId id) {
     struct entity *e = hashtableGet(&world->entities, id);
     if (e == NULL) return;
 
-    // Drop the component rows first: a stale row would corrupt every table scan.
     if (e->table != INVALID_POSITION) {
+        struct table *table = dynarrayGet(&world->tables, e->table);
+        for (int i = 0; i < table->recordsLength; i++) {
+            dispatchComponentEvent(world, SYSTEM_ON_COMPONENT_REMOVE, id, table->records[i].componentType);
+        }
         removeEntityFromTable(world, e);
+        updateAllPhaseFilters(world);
     }
 
-    free(e->name);
+    char *name = e->name;
     hashtableRemove(&world->entities, id);
+    free(name);
 }
 
 entityId searchForEntity(struct world *world, tableId table, unsigned int position) {

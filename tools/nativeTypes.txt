@@ -22,3 +22,6 @@ inputAction
 inputGamepad
 inputCaptureState
 inputComponent
+rigidBodyComponent
+colliderComponent
+physicsComponent

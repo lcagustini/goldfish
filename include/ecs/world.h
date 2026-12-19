@@ -31,6 +31,7 @@ union genericId {
 
 enum systemEvent {
     SYSTEM_ON_COMPONENT_ADD,
+    SYSTEM_ON_COMPONENT_REMOVE,
 
     SYSTEM_EVENT_MAX,
 };

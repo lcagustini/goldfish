@@ -20,7 +20,7 @@ add_compile_definitions(GOLDFISH_ENGINE_ASSETS="${GOLDFISH_ENGINE_ASSETS}")
 
 #add_definitions("-march=native -ftree-vectorize -ffast-math -fsigned-char -fno-optimize-sibling-calls")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Werror -std=c11 -Og -g")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Werror -std=c++11 -Og -g")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Werror -std=c++17 -Og -g")
 
 include(dependencies.cmake)
 

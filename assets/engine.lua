@@ -18,6 +18,7 @@ engine.phases = {
 
 engine.events = {
     onComponentAdd = 0,
+    onComponentRemove = 1,
 }
 
 engine.declared = {}
@@ -113,6 +114,38 @@ function engine.input.action(name)
     return ffi.cast("struct inputAction *", engine.input.action0(name))
 end
 
+local function vec3Components(value)
+    if type(value) == "table" and value[1] ~= nil then
+        return value[1], value[2], value[3]
+    end
+    return value.x, value.y, value.z
+end
+
+engine.physics = {
+    bodyType = { static = 0, kinematic = 1, dynamic = 2 },
+    shape = { box = 0, sphere = 1, capsule = 2 },
+}
+
+function engine.physics.setVelocity(entity, velocity)
+    local x, y, z = vec3Components(velocity)
+    return engine.physicsSetVelocity0(entity, x, y, z)
+end
+
+function engine.physics.applyImpulse(entity, impulse)
+    local x, y, z = vec3Components(impulse)
+    return engine.physicsApplyImpulse0(entity, x, y, z)
+end
+
+function engine.physics.raycast(origin, direction, maxDistance, layerMask)
+    local ox, oy, oz = vec3Components(origin)
+    local dx, dy, dz = vec3Components(direction)
+    return engine.physicsRaycast0(ox, oy, oz, dx, dy, dz, maxDistance, layerMask or 0xFFFFFFFF)
+end
+
+engine.setVelocity = engine.physics.setVelocity
+engine.applyImpulse = engine.physics.applyImpulse
+engine.raycast = engine.physics.raycast
+
 function engine.newScene()
     return {
         filters = {
@@ -127,9 +160,12 @@ function engine.newScene()
             spotLightFilter = { "transformComponent", "spotLightComponent" },
             pointLightFilter = { "transformComponent", "pointLightComponent" },
             inputFilter = { "inputComponent" },
+            physicsFilter = { "transformComponent", "rigidBodyComponent", "colliderComponent" },
+            physicsConfigFilter = { "physicsComponent" },
         },
         systems = {
             { phase = "preUpdate", fn = "updateInput", filters = { "inputFilter" } },
+            { phase = "lateUpdate", fn = "physicsStep", filters = { "physicsConfigFilter" } },
             { phase = "lateUpdate", fn = "updateCameraView", filters = { "cameraTransformFilter" } },
             { phase = "postUpdate", fn = "updateTransformMatrix", filters = { "transformFilter" } },
             { phase = "renderSort", fn = "rendererGetModels", filters = { "modelFilter", "rendererDataFilter" } },
@@ -146,7 +182,7 @@ function engine.newScene()
             { phase = "renderTransparent", fn = "rendererTransparentRender", filters = { "rendererDataFilter" } },
             { phase = "renderFinish", fn = "finishRender", filters = { "cameraFilter" } },
         },
-        singleton = { "inputComponent" },
+        singleton = { "inputComponent", "physicsComponent" },
     }
 end
 
